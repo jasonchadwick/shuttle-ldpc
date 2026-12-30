@@ -331,7 +331,10 @@ class CompiledShuttlingSchedule:
         return frames
 
     def to_stim_circuit(self, code: QECCode, basis: str, error_params: ErrorParams, XYZ_decode: bool = False) -> stim.Circuit:
-        """Convert the compiled shuttling schedule back into a Stim circuit."""
+        """Convert the compiled shuttling schedule back into a Stim circuit.
+
+        Charges idle Z_ERROR for every qubit waiting interval before its next instruction using the
+        pure-dephasing probability (1 - exp(-t/T2)) / 2."""
         circ = stim.Circuit()
 
         if hasattr(code, 'qubit_coords'):
@@ -344,21 +347,19 @@ class CompiledShuttlingSchedule:
         instrs_sort = np.argsort(self.instruction_start_times)
         instructions = [self.instructions[i] for i in instrs_sort]
         instruction_start_times = [self.instruction_start_times[i] for i in instrs_sort]
-        last_start_time = 0
         init_basis_change = False
         meas_basis_change = False
         for instr_idx, (instr, start_time) in enumerate(zip(instructions, instruction_start_times)):
             # apply idle errors
-            if not isinstance(instr, Instantiate) and start_time > last_start_time:
+            if not isinstance(instr, Instantiate):
                 idle_ops: dict[float, list[int]] = dict()
                 for q in instr.qubits_list():
                     if qubit_time_last_used[q] < start_time:
                         idle_time = start_time - qubit_time_last_used[q]
-                        idle_err = 1 - np.exp(-idle_time*1e-9 / error_params.T2)
+                        idle_err = (1 - np.exp(-idle_time*1e-9 / error_params.T2)) / 2
                         idle_ops.setdefault(idle_err, []).append(q)
                 for idle_err, qs in idle_ops.items():
-                    circ.append('Z_ERROR', qs, min(0.75, idle_err))
-                last_start_time = start_time
+                    circ.append('Z_ERROR', qs, idle_err)
 
             # apply instruction
             if isinstance(instr, Gate):
@@ -447,7 +448,10 @@ class CompiledShuttlingSchedule:
         return circ
     
     def to_stim_circuit_simple(self, code: QECCode, basis: str, error_params: ErrorParams) -> stim.Circuit:
-        """Convert the compiled shuttling schedule back into a Stim circuit."""
+        """Convert the compiled shuttling schedule back into a Stim circuit.
+
+        Charges idle Z_ERROR for every qubit waiting interval before its next instruction using the
+        pure-dephasing probability (1 - exp(-t/T2)) / 2."""
         circ = stim.Circuit()
 
         if hasattr(code, 'qubit_coords'):
@@ -466,19 +470,17 @@ class CompiledShuttlingSchedule:
         for q,indices in self.instructions_by_qubit.items():
             for i,ii in zip(indices[:-1], indices[1:]):
                 instr_dag.add_edge(i, ii)
-        last_start_time = 0
         for instr, start_time in zip(instructions, instruction_start_times):
             # apply idle errors
-            if not isinstance(instr, Instantiate) and start_time > last_start_time:
+            if not isinstance(instr, Instantiate):
                 idle_ops: dict[float, list[int]] = dict()
                 for q in instr.qubits_list():
                     if qubit_time_last_used[q] < start_time:
                         idle_time = start_time - qubit_time_last_used[q]
-                        idle_err = 1 - np.exp(-idle_time*1e-9 / error_params.T2)
+                        idle_err = (1 - np.exp(-idle_time*1e-9 / error_params.T2)) / 2
                         idle_ops.setdefault(idle_err, []).append(q)
                 for idle_err, qs in idle_ops.items():
-                    circ.append('Z_ERROR', qs, min(0.75, idle_err))
-                last_start_time = start_time
+                    circ.append('Z_ERROR', qs, idle_err)
 
             # apply instruction
             if isinstance(instr, Gate):
